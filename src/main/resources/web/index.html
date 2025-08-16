@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Forum Tweets</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f5f5f5; }
+        .container { max-width: 600px; margin: 40px auto; background: #fff; padding: 32px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        h2 { text-align: center; }
+        #tweetList { margin: 24px 0; }
+        .tweet { border-bottom: 1px solid #eee; padding: 12px 0; }
+        .tweet:last-child { border-bottom: none; }
+        .tweet-user { font-weight: bold; }
+        .tweet-time { color: #888; font-size: 0.9em; margin-left: 8px; }
+        #tweetForm { display: flex; gap: 8px; margin-bottom: 16px; }
+        #tweetInput { flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px; }
+        #tweetBtn { padding: 8px 16px; background: #007bff; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+        #tweetBtn:hover { background: #0056b3; }
+        #logoutBtn { float: right; background: #dc3545; color: #fff; border: none; border-radius: 4px; padding: 6px 12px; cursor: pointer; }
+        #logoutBtn:hover { background: #a71d2a; }
+        .error { color: red; text-align: center; margin-top: 10px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <button id="logoutBtn">Logout</button>
+    <h2>Forum Tweets</h2>
+    <form id="tweetForm">
+        <input type="text" id="tweetInput" placeholder="What's happening?" maxlength="140" required />
+        <button type="submit" id="tweetBtn">Tweet</button>
+    </form>
+    <div class="error" id="errorMsg"></div>
+    <div id="tweetList"></div>
+</div>
+<script>
+    // 校验会话
+    async function validateSession() {
+        try {
+            const res = await fetch('/api/v1/sessions/validate', { credentials: 'include' });
+            if (res.status !== 200) {
+                window.location.href = '/web/login.html';
+                return null;
+            }
+            return await res.json();
+        } catch {
+            window.location.href = '/web/login.html';
+            return null;
+        }
+    }
+
+    // 获取所有推文
+    async function loadTweets() {
+        try {
+            const res = await fetch('/api/v1/tweets', { credentials: 'include' });
+            if (res.status === 200) {
+                const tweets = await res.json();
+                renderTweets(tweets);
+            }
+        } catch {}
+    }
+
+    // 渲染推文
+    function renderTweets(tweets) {
+        const tweetList = document.getElementById('tweetList');
+        tweetList.innerHTML = '';
+        tweets.forEach(t => {
+            const div = document.createElement('div');
+            div.className = 'tweet';
+            div.innerHTML = `<span class="tweet-user">${escapeHtml(t.username)}</span> <span class="tweet-time">${new Date(t.createdAt).toLocaleString()}</span><br>${escapeHtml(t.message)}`;
+            tweetList.appendChild(div);
+        });
+    }
+
+    // 发推文
+    document.getElementById('tweetForm').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const input = document.getElementById('tweetInput');
+        const message = input.value.trim();
+        if (!message) return;
+        try {
+            const res = await fetch('/api/v1/tweets', {
+                method: 'POST',
+                body: message,
+                credentials: 'include'
+            });
+            if (res.status === 201) {
+                input.value = '';
+                // 新推文会通过 SSE 自动追加，无需手动刷新
+            } else if (res.status === 401) {
+                window.location.href = '/web/login.html';
+            } else {
+                document.getElementById('errorMsg').textContent = 'Failed to tweet.';
+            }
+        } catch {
+            document.getElementById('errorMsg').textContent = 'Network error.';
+        }
+    });
+
+    // 登出
+    document.getElementById('logoutBtn').addEventListener('click', async function() {
+        await fetch('/api/v1/sessions/logout', { method: 'POST', credentials: 'include' });
+        window.location.href = '/web/login.html';
+    });
+
+    // SSE 实时推文
+    function startSSE() {
+        const es = new EventSource('/api/v1/tweets/sse');
+        es.onmessage = function(e) {
+            try {
+                const t = JSON.parse(e.data);
+                const tweetList = document.getElementById('tweetList');
+                const div = document.createElement('div');
+                div.className = 'tweet';
+                div.innerHTML = `<span class="tweet-user">${escapeHtml(t.username)}</span> <span class="tweet-time">${new Date(t.createdAt).toLocaleString()}</span><br>${escapeHtml(t.message)}`;
+                tweetList.insertBefore(div, tweetList.firstChild);
+            } catch {}
+        };
+        es.onerror = function() {
+            es.close();
+        };
+    }
+
+    // 防止 XSS
+    function escapeHtml(str) {
+        return str.replace(/[&<>"']/g, function(tag) {
+            return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[tag]);
+        });
+    }
+
+    // 初始化
+    (async function() {
+        const session = await validateSession();
+        if (!session) return;
+        loadTweets();
+        startSSE();
+    })();
+</script>
+</body>
+</html>
